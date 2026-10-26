@@ -26,13 +26,15 @@ class PadSurface(
         var barrel: Boolean = true,
         var eraser: Boolean = true,
         var fingerInput: Boolean = true,
+        var surfaceBackground: Int = Color.WHITE,
+        var inkColor: Int = Color.rgb(38, 115, 210),
     )
 
     private data class Mapped(val x: Double, val y: Double)
     private val options = Options()
     private val path = Path()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(38, 115, 210)
+        color = options.inkColor
         style = Paint.Style.STROKE
         strokeWidth = 4f
         strokeCap = Paint.Cap.ROUND
@@ -49,14 +51,15 @@ class PadSurface(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
-        setBackgroundColor(Color.WHITE)
+        setBackgroundColor(options.surfaceBackground)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (options.activeWidth < 1.0 || options.activeHeight < 1.0) {
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(125, 145, 150)
+                color = if (Color.luminance(options.surfaceBackground) < 0.4) Color.rgb(150, 175, 168)
+                    else Color.rgb(125, 145, 150)
                 style = Paint.Style.STROKE
                 strokeWidth = 2f
                 pathEffect = android.graphics.DashPathEffect(floatArrayOf(12f, 8f), 0f)
@@ -249,6 +252,14 @@ class PadSurface(
         options["barrel"]?.let { (it as? Boolean)?.let { v -> this.options.barrel = v } }
         options["eraser"]?.let { (it as? Boolean)?.let { v -> this.options.eraser = v } }
         options["fingerInput"]?.let { (it as? Boolean)?.let { v -> this.options.fingerInput = v } }
+        options["surfaceBackground"]?.let { (it as? Number)?.toInt()?.let { v ->
+            this.options.surfaceBackground = v
+            setBackgroundColor(v)
+        } }
+        options["inkColor"]?.let { (it as? Number)?.toInt()?.let { v ->
+            this.options.inkColor = v
+            paint.color = v
+        } }
         invalidate()
     }
 

@@ -75,9 +75,13 @@ class FakePadController implements PadController {
   Future<void> disconnect() async => calls.add('disconnect');
   @override
   Future<void> clear() async => calls.add('clear');
+  List<Map<String, dynamic>> configurePayloads = [];
+
   @override
-  Future<void> configure(Map<String, dynamic> values) async =>
-      calls.add('configure');
+  Future<void> configure(Map<String, dynamic> values) async {
+    calls.add('configure');
+    configurePayloads.add(values);
+  }
 }
 
 void main() {
@@ -248,11 +252,106 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Pad settings'), findsOneWidget);
+    await tester.ensureVisible(find.text('Left-handed layout'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Left-handed layout'));
     await tester.pumpAndSettle();
     expect(prefs.getBool('pad.leftHanded'), isTrue);
     expect(controller.calls, contains('configure'));
     expect((await PadSettings.load(prefs)).pressureCurve, .25);
+  });
+
+  testWidgets('a stored theme mode is restored and dark colors reach native', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({themeModePreferenceKey: 'dark'});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = FakePadController();
+    await tester.pumpWidget(
+      LenovoGraphicsPadApp(controller: controller, preferences: prefs),
+    );
+    await tester.pumpAndSettle();
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.themeMode, ThemeMode.dark);
+    expect(app.theme?.brightness, Brightness.light);
+    expect(app.darkTheme?.brightness, Brightness.dark);
+    expect(
+      Theme.of(tester.element(find.byType(Scaffold))).brightness,
+      Brightness.dark,
+    );
+    expect(
+      controller.configurePayloads.last['inkColor'],
+      padInkColor(Brightness.dark).toARGB32(),
+    );
+    expect(
+      controller.configurePayloads.last['surfaceBackground'],
+      padSurfaceBackground(Brightness.dark).toARGB32(),
+    );
+  });
+
+  testWidgets('theme mode changes from settings are applied and persisted', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = FakePadController();
+    await tester.pumpWidget(
+      LenovoGraphicsPadApp(controller: controller, preferences: prefs),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.system,
+    );
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.dark,
+    );
+    expect(prefs.getString(themeModePreferenceKey), 'dark');
+    expect(
+      Theme.of(tester.element(find.byType(Scaffold))).brightness,
+      Brightness.dark,
+    );
+  });
+
+  testWidgets('enlarged drawing area hides chrome and can be exited', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = FakePadController();
+    await tester.pumpWidget(
+      LenovoGraphicsPadApp(controller: controller, preferences: prefs),
+    );
+    await tester.pumpAndSettle();
+
+    const canvas = ValueKey('pad-canvas');
+    final normal = tester.getSize(find.byKey(canvas));
+    expect(find.byType(AppBar), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Enlarge drawing area'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('Exit enlarged drawing area'), findsOneWidget);
+
+    final enlarged = tester.getSize(find.byKey(canvas));
+    expect(enlarged.width, greaterThan(normal.width));
+    expect(enlarged.height, greaterThan(normal.height));
+
+    await tester.tap(find.byTooltip('Exit enlarged drawing area'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(tester.getSize(find.byKey(canvas)), normal);
   });
 
   testWidgets('control surface fits compact portrait and landscape layouts', (

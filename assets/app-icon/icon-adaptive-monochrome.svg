@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Adaptive icon monochrome layer for themed icons (Android 13+). A solid white
+     silhouette on transparency; internal shading is intentionally dropped. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 108 108">
+  <g transform="translate(54,54) scale(0.0813) translate(-507.5,-502)">
+    <path d="M 148 616 C 232 560 326 604 444 706" fill="none" stroke="#FFFFFF"
+          stroke-width="60" stroke-linecap="round"/>
+    <g transform="translate(462,700) rotate(45)">
+      <rect x="-55" y="-560" width="110" height="410" rx="46" fill="#FFFFFF"/>
+      <path d="M -55 -150 L 55 -150 L 0 0 Z" fill="#FFFFFF"/>
+    </g>
+  </g>
+</svg>

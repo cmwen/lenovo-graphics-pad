@@ -9,23 +9,91 @@ import 'pad_controller.dart';
 
 void main() => runApp(const LenovoGraphicsPadApp());
 
-class LenovoGraphicsPadApp extends StatelessWidget {
-  const LenovoGraphicsPadApp({super.key, this.controller, this.preferences});
+/// SharedPreferences key holding the selected [ThemeMode] name.
+const String themeModePreferenceKey = 'ui.themeMode';
+
+ThemeMode themeModeFromName(String? name) {
+  if (name == 'light') return ThemeMode.light;
+  if (name == 'dark') return ThemeMode.dark;
+  return ThemeMode.system;
+}
+
+ThemeData buildPadTheme(Brightness brightness) => ThemeData(
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: const Color(0xff176b5b),
+    brightness: brightness,
+  ),
+  useMaterial3: true,
+);
+
+/// Background of the native ink surface, following the active theme.
+Color padSurfaceBackground(Brightness brightness) =>
+    brightness == Brightness.dark
+    ? const Color(0xff0f1614)
+    : const Color(0xffffffff);
+
+/// Ink color drawn locally on the native surface.
+Color padInkColor(Brightness brightness) => brightness == Brightness.dark
+    ? const Color(0xff6ee7d0)
+    : const Color(0xff2673d2);
+
+class LenovoGraphicsPadApp extends StatefulWidget {
+  const LenovoGraphicsPadApp({
+    super.key,
+    this.controller,
+    this.preferences,
+    this.initialThemeMode = ThemeMode.system,
+  });
 
   final PadController? controller;
   final SharedPreferences? preferences;
+  final ThemeMode initialThemeMode;
+
+  @override
+  State<LenovoGraphicsPadApp> createState() => _LenovoGraphicsPadAppState();
+}
+
+class _LenovoGraphicsPadAppState extends State<LenovoGraphicsPadApp> {
+  // One controller instance for the whole session; rebuilding for a theme
+  // change must not swap the transport out from under the pad page.
+  late final PadController _controller =
+      widget.controller ?? NativePadController();
+  late ThemeMode _themeMode = widget.initialThemeMode;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_restoreThemeMode());
+  }
+
+  Future<SharedPreferences> _preferences() async =>
+      widget.preferences ?? SharedPreferences.getInstance();
+
+  Future<void> _restoreThemeMode() async {
+    final mode = themeModeFromName(
+      (await _preferences()).getString(themeModePreferenceKey),
+    );
+    if (mounted && mode != _themeMode) setState(() => _themeMode = mode);
+  }
+
+  Future<void> _setThemeMode(ThemeMode mode) async {
+    if (mode == _themeMode) return;
+    setState(() => _themeMode = mode);
+    await (await _preferences()).setString(themeModePreferenceKey, mode.name);
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Lenovo Graphics Pad',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b5b)),
-      useMaterial3: true,
-    ),
+    theme: buildPadTheme(Brightness.light),
+    darkTheme: buildPadTheme(Brightness.dark),
+    themeMode: _themeMode,
     home: PadHomePage(
-      controller: controller ?? NativePadController(),
-      preferences: preferences,
+      controller: _controller,
+      preferences: widget.preferences,
+      themeMode: _themeMode,
+      onThemeModeChanged: _setThemeMode,
     ),
   );
 }
@@ -131,9 +199,18 @@ class PadSettings {
 }
 
 class PadHomePage extends StatefulWidget {
-  const PadHomePage({super.key, required this.controller, this.preferences});
+  const PadHomePage({
+    super.key,
+    required this.controller,
+    this.preferences,
+    this.themeMode = ThemeMode.system,
+    this.onThemeModeChanged,
+  });
+
   final PadController controller;
   final SharedPreferences? preferences;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeModeChanged;
 
   @override
   State<PadHomePage> createState() => _PadHomePageState();
@@ -143,11 +220,42 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
   late PadState _state = const PadState();
   PadSettings _settings = const PadSettings();
   StreamSubscription<Map<String, dynamic>>? _subscription;
+  Brightness _brightness = Brightness.light;
   bool _loading = true;
   bool _working = false;
   bool _systemDialog = false;
+  bool _expanded = false;
 
   bool get _active => _state.registered || _state.connected;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final brightness = Theme.of(context).brightness;
+    if (brightness == _brightness) return;
+    _brightness = brightness;
+    // Keep the native ink surface in step with the active theme.
+    if (!_loading) unawaited(_pushOptions());
+  }
+
+  /// Pad options plus the colors the native ink surface should paint with.
+  Map<String, dynamic> _optionsFor(PadSettings settings) => {
+    ...settings.toMap(),
+    'surfaceBackground': padSurfaceBackground(_brightness).toARGB32(),
+    'inkColor': padInkColor(_brightness).toARGB32(),
+  };
+
+  Future<void> _pushOptions() =>
+      widget.controller.configure(_optionsFor(_settings));
+
+  /// Full-screen, chrome-free drawing mode for a larger working area.
+  Future<void> _setExpanded(bool value) async {
+    if (_expanded == value) return;
+    setState(() => _expanded = value);
+    await SystemChrome.setEnabledSystemUIMode(
+      value ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+  }
 
   @override
   void initState() {
@@ -182,7 +290,7 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
         _loading = false;
       });
       await _settings.save(widget.preferences);
-      await widget.controller.configure(_settings.toMap());
+      await _pushOptions();
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -225,6 +333,9 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _subscription?.cancel();
     if (_active) unawaited(widget.controller.stop());
+    if (_expanded) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    }
     super.dispose();
   }
 
@@ -281,7 +392,7 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
     setState(() => _settings = value);
     try {
       await value.save(widget.preferences);
-      await widget.controller.configure(value.toMap());
+      await widget.controller.configure(_optionsFor(value));
     } catch (error) {
       if (mounted) {
         setState(() => _state = _state.copyWith(error: _readable(error)));
@@ -294,10 +405,24 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    if (_expanded) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) unawaited(_setExpanded(false));
+        },
+        child: Scaffold(body: _buildCanvas(colors, expanded: true)),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Graphics Pad'),
         actions: [
+          IconButton(
+            tooltip: 'Enlarge drawing area',
+            icon: const Icon(Icons.fullscreen),
+            onPressed: _loading ? null : () => _setExpanded(true),
+          ),
           IconButton(
             tooltip: 'Settings',
             icon: const Icon(Icons.tune),
@@ -346,57 +471,83 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildCanvas(ColorScheme colors) => ClipRRect(
-    borderRadius: BorderRadius.circular(20),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        border: Border.all(color: colors.outlineVariant),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (Platform.isAndroid)
-            const _AndroidPadSurface()
-          else
-            const _SurfaceFallback(),
-          Positioned(
-            right: 12,
-            top: 12,
-            child: IconButton.filledTonal(
-              tooltip: 'Clear surface',
-              onPressed: _working ? null : () => _run(widget.controller.clear),
-              icon: const Icon(Icons.layers_clear_outlined),
-            ),
-          ),
-          Positioned(
-            left: 14,
-            right: 56,
-            bottom: 12,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: .92),
-                borderRadius: BorderRadius.circular(10),
+  Widget _buildCanvas(ColorScheme colors, {bool expanded = false}) {
+    final surface = Stack(
+      key: const ValueKey('pad-canvas'),
+      fit: StackFit.expand,
+      children: [
+        if (Platform.isAndroid)
+          const _AndroidPadSurface()
+        else
+          const _SurfaceFallback(),
+        Positioned(
+          right: 12,
+          top: 12,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton.filledTonal(
+                tooltip: 'Clear surface',
+                onPressed: _working
+                    ? null
+                    : () => _run(widget.controller.clear),
+                icon: const Icon(Icons.layers_clear_outlined),
               ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 7,
+              if (expanded) ...[
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: 'Exit enlarged drawing area',
+                  onPressed: () => _setExpanded(false),
+                  icon: const Icon(Icons.fullscreen_exit),
                 ),
-                child: Text(
-                  _state.connected
-                      ? 'Sending pen input to ${_state.hostName ?? 'host'}'
-                      : _state.registered
-                      ? 'Ready • waiting for a host connection'
-                      : 'Local drawing • start USB or Bluetooth to send to a host',
+              ],
+            ],
+          ),
+        ),
+        Positioned(
+          left: 14,
+          right: 16,
+          bottom: 12,
+          child: Row(
+            children: [
+              Flexible(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surface.withValues(alpha: .92),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    child: Text(
+                      _state.connected
+                          ? 'Sending pen input to ${_state.hostName ?? 'host'}'
+                          : _state.registered
+                          ? 'Ready • waiting for a host connection'
+                          : 'Local drawing • start USB or Bluetooth to send to a host',
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
+      ],
+    );
+    if (expanded) return SafeArea(child: surface);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          border: Border.all(color: colors.outlineVariant),
+        ),
+        child: surface,
       ),
-    ),
-  );
+    );
+  }
 
   Widget _statusCard(BuildContext context) {
     final color = _state.error != null
@@ -618,6 +769,31 @@ class _PadHomePageState extends State<PadHomePage> with WidgetsBindingObserver {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 16),
+                  Text(
+                    'Appearance',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  SegmentedButton<ThemeMode>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text('System'),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: Text('Light'),
+                      ),
+                      ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                    ],
+                    selected: {widget.themeMode},
+                    onSelectionChanged: (selection) =>
+                        widget.onThemeModeChanged?.call(selection.first),
+                  ),
+                  const SizedBox(height: 16),
+                  Text('Pad', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 8),
                   DropdownButtonFormField<int>(
                     initialValue: _settings.rotation,
                     decoration: const InputDecoration(
